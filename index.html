@@ -330,7 +330,7 @@ window.COCKPIT_KONFIG = {"api":"https://script.google.com/macros/s/AKfycbzGYwx23
 var D = null, BEF = {}, AKTEN = { kunde: null, lead: null }, MAILS = {}, ERLEDIGT = {};   // je Ansicht eine eigene Akte
 var GEMERKT = {}, GELADEN = 0;   // geladene Akten bis zum nächsten Neuladen; Zeitpunkt des letzten ladeStart
 var START = window.COCKPIT_START || '';   // Direktlink ?v=… (gesetzt von werkzeuge/web.js bzw. Vorschau)
-var Z = { ansicht: 'heute', filter: 'ALLE', zahlenTeil: 'ueberblick', menschen: 'aktuell', kunde: '', lead: '', detail: null, von: null, frage: null, warnungen: null, pdf: false };
+var Z = { ansicht: 'heute', filter: 'ALLE', zahlenTeil: 'ueberblick', quartal: '', menschen: 'aktuell', kunde: '', lead: '', detail: null, von: null, frage: null, warnungen: null, pdf: false };
 var ich = null;
 try { ich = localStorage.getItem('cockpit-ich'); } catch (e) {}
 
@@ -417,7 +417,7 @@ function rendere() {
 // ---------- Zurück-Taste ----------
 // Jede neue Ansicht (Reiter, Akte, Vorgang, Briefing, Unterreiter) wird ein Eintrag im Browserverlauf.
 // Die Zurück-Taste (Android, Browser) springt so durch die App statt aus ihr heraus.
-var SCHRITT = ['ansicht', 'detail', 'kunde', 'lead', 'zahlenTeil', 'menschen', 'von'];
+var SCHRITT = ['ansicht', 'detail', 'kunde', 'lead', 'zahlenTeil', 'quartal', 'menschen', 'von'];
 function merkeSchritt() {
   var s = {}, alt = history.state;
   SCHRITT.forEach(function (k) { s[k] = Z[k]; });
@@ -615,12 +615,12 @@ function balken(l, wert, max, text, sub, laufend, titel, breit) {
   return '<div class="balken' + (laufend ? ' laufend' : '') + (breit ? ' breit' : '') + '" title="' + esc(titel || '') + '"><span class="l">' + esc(l) + '</span><span class="spur"><i style="width:' +
     (max > 0 ? Math.max(0, Math.round(100 * wert / max)) : 0) + '%"></i></span><span class="v">' + esc(text) + '</span>' + (sub ? '<span class="s">' + esc(sub) + '</span>' : '') + '</div>';
 }
-var ZAHLEN_TEILE = { ueberblick: 'Überblick', menschen: 'Menschen', geld: 'Geld', kanaele: 'Kanäle' };
+var ZAHLEN_TEILE = { ueberblick: 'Überblick', kurse: 'Kurse', gema: 'GEMA', menschen: 'Menschen', geld: 'Geld', kanaele: 'Kanäle' };
 function zahlenHtml() {
   var h = '<div class="filter" role="group" aria-label="Bereich">' + Object.keys(ZAHLEN_TEILE).map(function (t) {
     return '<button type="button" class="chip" data-zahlen="' + t + '" aria-pressed="' + (Z.zahlenTeil === t) + '">' + ZAHLEN_TEILE[t] + '</button>';
   }).join('') + '</div>';
-  return h + (Z.zahlenTeil === 'geld' ? geldHtml() : Z.zahlenTeil === 'kanaele' ? kanaeleHtml() : Z.zahlenTeil === 'menschen' ? menschenHtml() : ueberblickHtml());
+  return h + (Z.zahlenTeil === 'geld' ? geldHtml() : Z.zahlenTeil === 'kanaele' ? kanaeleHtml() : Z.zahlenTeil === 'menschen' ? menschenHtml() : Z.zahlenTeil === 'kurse' ? kurseHtml() : Z.zahlenTeil === 'gema' ? gemaHtml() : ueberblickHtml());
 }
 function ueberblickHtml() {
   var z = D.zahlen, j = z.jetzt, qs = z.quartale;
@@ -656,6 +656,60 @@ function ueberblickHtml() {
   return h;
 }
 
+// ---------- Zahlen: Kurse und GEMA (je Kurs und Quartal) ----------
+function euroCent(n) { return n.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' €'; }
+/** Quartalsauswahl + Kurse mit Umsatz: {h, q, kurse} – kurse leer = nur h zeigen. vor = Quartal, solange keins gewählt ist. */
+function quartalsWahl(vor) {
+  var qs = D.zahlen.quartale.slice().reverse();
+  var q = qs.filter(function (x) { return x.q === (Z.quartal || vor); })[0] || qs.filter(function (x) { return x.laufend; })[0] || qs[0];
+  if (!q || D.zahlen.gemaQuartal === undefined) return { h: '<p class="gruss">Noch keine Daten – Server ist älter als die App.</p>', kurse: [] };
+  var h = '<div class="filter" role="group" aria-label="Quartal">' + qs.map(function (x) {
+    return '<button type="button" class="chip" data-quartal="' + esc(x.q) + '" aria-pressed="' + (x === q) + '">' + esc(x.q) + '</button>';
+  }).join('') + '</div>';
+  var kurse = q.kurse.filter(function (k) { return k.tn; });
+  return { h: kurse.length ? h : h + '<p class="gruss">Für ' + esc(q.q) + ' ist noch nichts berechnet.</p>', q: q, kurse: kurse };
+}
+function kurseHtml() {
+  var w = quartalsWahl(''), q = w.q, h = w.h;
+  if (!w.kurse.length) return h;
+  h += w.kurse.map(function (k) {
+    var z = k.zeitraum;
+    return '<div class="abschnitt-titel">' + esc(k.kurs) + '</div><div class="kpis">' +
+      kpi('Teilnehmer', '≈ ' + k.tn, 'Umsatz ÷ ' + euro(k.schnitt), 'zahl') +
+      kpi('Umsatz', euro(k.umsatz), Math.round(100 * k.umsatz / q.soll) + ' % vom Quartal', 'zahl') +
+      kpi('Kurszeitraum', z ? z.von + ' – ' + z.bis : 'fehlt im Reiter Leistung', z ? z.termine + ' Termine' : '') +
+      kpi('Beitrag je Schüler', euroCent(k.monat) + ' im Monat', z && z.termine ? euroCent(k.umsatz / k.tn / z.termine) + ' je Termin' : '') + '</div>';
+  }).join('');
+  return h + '<p class="zahl-hinweis">' + (q.laufend ? 'Das Quartal läuft noch, Nachzügler kommen dazu. ' : '') +
+    'Teilnehmer = Soll der Forderung ÷ Ø-Beitrag je Schüler und Quartal. Rechenweg unter „GEMA“.</p>';
+}
+function gemaHtml() {
+  var w = quartalsWahl(D.zahlen.gemaQuartal), q = w.q, h = w.h;
+  if (!w.kurse.length) return h;
+  var zeile = function (titel, rechnung, ergebnis) {
+    return '<div class="reihe"><span>' + esc(titel) + '<div class="r-sub">' + esc(rechnung) + '</div></span><span class="r-rechts">' + esc(ergebnis) + '</span></div>';
+  };
+  var zahl = function (n) { return (Math.round(n * 10) / 10).toLocaleString('de-DE'); };
+  var frist = w.kurse.filter(function (k) { return k.zeitraum; })[0], summe = w.kurse.reduce(function (s, k) { return s + k.gema.gesamt; }, 0);
+  h += '<div class="kpis">' + kpi('Melden bis', frist ? frist.zeitraum.frist : '—', '14 Tage nach Kursende') + kpi('GEMA-Rechnung', '≈ ' + euroCent(summe), w.kurse.length > 1 ? 'alle Kurse zusammen' : '') + '</div>';
+  if (q.laufend) h += '<p class="zahl-hinweis">Das Quartal läuft noch. Vor dem Melden prüfen, ob alle Rechnungen freigegeben sind.</p>';
+  h += w.kurse.map(function (k) {
+    var z = k.zeitraum, t = z && z.termine, a = k.schnittAus, u = euroCent(k.umsatz);
+    var ein = [['Kurs', k.kurs], ['Beginn', z ? z.von : 'fehlt im Reiter Leistung'], ['Ende', z ? z.bis : '—'], ['Kursstunden', t || '—'],
+               ['Beitrag je Stunde', t ? euroCent(k.umsatz / k.tn / t) : '—'], ['Monatsbeitrag', euroCent(k.monat)], ['Teilnehmer', k.tn]];
+    return '<div class="abschnitt-titel">' + esc(k.kurs) + ' · eintragen</div><dl class="kv">' + ein.map(function (e) { return '<dt>' + esc(e[0]) + '</dt><dd>' + esc(e[1]) + '</dd>'; }).join('') + '</dl>' +
+      '<div class="abschnitt-titel">' + esc(k.kurs) + ' · Rechenweg</div>' +
+      zeile('1. Umsatz', 'Soll der Forderung ' + q.q + ', ohne Stornos', u) +
+      zeile('2. Ø-Beitrag je Schüler', euroCent(a.soll) + ' ÷ ' + a.personen + ' Schüler-Quartale (' + D.zahlen.referenz + (a.alle ? ', alle Kurse' : '') + ')', euroCent(k.schnitt)) +
+      zeile('3. Teilnehmer', u + ' ÷ ' + euroCent(k.schnitt) + ' = ' + zahl(k.umsatz / k.schnitt) + ', gerundet', k.tn) +
+      zeile('4. Monatsbeitrag', u + ' ÷ ' + k.tn + ' Teilnehmer ÷ 3 Monate', euroCent(k.monat)) +
+      (z ? zeile('5. Kursstunden', z.sonntage + ' Sonntage' + (z.kursfrei ? ' − ' + z.kursfrei + ' kursfrei' : '') + ', Reiter Leistung', t) : '') +
+      (t ? zeile('6. Beitrag je Stunde', u + ' ÷ ' + k.tn + ' Teilnehmer ÷ ' + t + ' Stunden', euroCent(k.umsatz / k.tn / t)) : '') +
+      zeile((t ? '7' : z ? '6' : '5') + '. GEMA-Rechnung', '4,46 % = ' + euroCent(k.gema.gema) + ' + 20 % GVL ' + euroCent(k.gema.gvl) + ' + 7 % USt ' + euroCent(k.gema.ust), '≈ ' + euroCent(k.gema.gesamt));
+  }).join('');
+  return h + '<p class="zahl-hinweis">Ø-Beitrag = was Schüler zahlen, die ein ganzes Quartal im selben Kurs waren; Tarifmix, Paare und Rabatte sind drin. ' +
+    'Ausgefallene Stunden kennt das Cockpit nicht, bitte bei den Kursstunden abziehen. Tarif der GEMA: Fassung vom 01.01.2023.</p>';
+}
 // ---------- Zahlen: Menschen (Verteilungen, kommen mit ladeStart als D.menschen) ----------
 function menschenHtml() {
   if (!D.menschen) return '<p class="gruss">Noch keine Daten – Server ist älter als die App.</p>';
@@ -789,6 +843,7 @@ document.addEventListener('click', function (e) {
   if (t.dataset.ansicht) { Z.ansicht = t.dataset.ansicht; Z.detail = null; Z.von = null; Z.frage = null; Z.warnungen = null; window.scrollTo(0, 0); return rendere(); }
   if (t.dataset.filter) { Z.filter = t.dataset.filter; return rendere(); }
   if (t.dataset.menschen) { Z.menschen = t.dataset.menschen; return rendere(); }
+  if (t.dataset.quartal) { Z.quartal = t.dataset.quartal; return rendere(); }
   if (t.dataset.zahlen) { Z.zahlenTeil = t.dataset.zahlen; return rendere(); }
   if (t.hasAttribute('data-briefing')) { Z.detail = 'BRIEFING'; window.scrollTo(0, 0); return rendere(); }
   if (t.dataset.oeffne) return oeffneVorgang(t.dataset.oeffne);
