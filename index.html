@@ -693,13 +693,19 @@ function gemaHtml() {
   var frist = w.kurse.filter(function (k) { return k.zeitraum; })[0], summe = w.kurse.reduce(function (s, k) { return s + k.gema.gesamt; }, 0);
   h += '<div class="kpis">' + kpi('Melden bis', frist ? frist.zeitraum.frist : '—', '14 Tage nach Kursende') + kpi('GEMA-Rechnung', '≈ ' + euroCent(summe), w.kurse.length > 1 ? 'alle Kurse zusammen' : '') + '</div>';
   if (q.laufend) h += '<p class="zahl-hinweis">Das Quartal läuft noch. Vor dem Melden prüfen, ob alle Rechnungen freigegeben sind.</p>';
+  var g = q.abgleich, rest = q.kurse.filter(function (k) { return !k.tn; }).reduce(function (s, k) { return s + k.umsatz; }, 0);
+  var ab = function (titel, rechnung, n) { return Math.abs(n) < 0.005 ? '' : zeile('− ' + titel, rechnung, euroCent(-n)); };
+  if (g) h += '<div class="abschnitt-titel">Abgleich mit dem Kundenbestand</div>' + zeile('Soll im Reiter Forderung', 'alle Zeilen mit Quartal ' + q.q, euroCent(g.gesamt)) +
+    ab('Storniert', 'Status „Storniert“', g.storniert) + ab('Einmalaufträge und Gutscheine', 'Rechnung mit Tarif „Fixpreis“, kein Kurs', g.einmal) +
+    ab('Kunden ohne Vertrag', 'bitte prüfen: ' + g.namen.join(' · '), g.ohneVertrag) + ab('Ohne Kurs im Vertrag', 'bitte im Reiter Vertrag nachtragen', rest) +
+    zeile('= Umsatz der Kurse', w.kurse.map(function (k) { return k.kurs + ' ' + euroCent(k.umsatz); }).join(' + '), euroCent(q.soll - rest));
   h += w.kurse.map(function (k) {
     var z = k.zeitraum, t = z && z.termine, a = k.schnittAus, u = euroCent(k.umsatz);
     var ein = [['Kurs', k.kurs], ['Beginn', z ? z.von : 'fehlt im Reiter Leistung'], ['Ende', z ? z.bis : '—'], ['Kursstunden', t || '—'],
                ['Beitrag je Stunde', t ? euroCent(k.umsatz / k.tn / t) : '—'], ['Monatsbeitrag', euroCent(k.monat)], ['Teilnehmer', k.tn]];
     return '<div class="abschnitt-titel">' + esc(k.kurs) + ' · eintragen</div><dl class="kv">' + ein.map(function (e) { return '<dt>' + esc(e[0]) + '</dt><dd>' + esc(e[1]) + '</dd>'; }).join('') + '</dl>' +
       '<div class="abschnitt-titel">' + esc(k.kurs) + ' · Rechenweg</div>' +
-      zeile('1. Umsatz', 'Soll der Forderung ' + q.q + ', ohne Stornos', u) +
+      zeile('1. Umsatz', 'Soll der Forderung ' + q.q + ' (siehe Abgleich)', u) +
       zeile('2. Ø-Beitrag je Schüler', euroCent(a.soll) + ' ÷ ' + a.personen + ' Schüler-Quartale (' + D.zahlen.referenz + (a.alle ? ', alle Kurse' : '') + ')', euroCent(k.schnitt)) +
       zeile('3. Teilnehmer', u + ' ÷ ' + euroCent(k.schnitt) + ' = ' + zahl(k.umsatz / k.schnitt) + ', gerundet', k.tn) +
       zeile('4. Monatsbeitrag', u + ' ÷ ' + k.tn + ' Teilnehmer ÷ 3 Monate', euroCent(k.monat)) +
