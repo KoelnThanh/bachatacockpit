@@ -340,7 +340,7 @@ function $(s) { return document.querySelector(s); }
 // ---------- Server ----------
 // still = Hintergrundabruf: Fehler nur ins Log, keine Fehlerbox
 function rufe(fn, args, fertig, still) {
-  var fehler = still ? function (e) { console.warn(fn + ': ' + (e && e.message || e)); }
+  var fehler = typeof still === 'function' ? still : still ? function (e) { console.warn(fn + ': ' + (e && e.message || e)); }
     : function (e) { $('#inhalt').insertAdjacentHTML('afterbegin', '<div class="fehlerbox">' + esc(e && e.message || e) + '</div>'); };
   if (window.google && google.script && google.script.run) {
     var r = google.script.run.withSuccessHandler(function (s) { fertig(JSON.parse(s)); }).withFailureHandler(fehler);
@@ -678,7 +678,7 @@ function kurseHtml() {
     return '<div class="abschnitt-titel">' + esc(k.kurs) + '</div><div class="kpis">' +
       kpi('Teilnehmer', '≈ ' + k.tn, 'Umsatz ÷ ' + euro(k.schnitt), 'zahl') +
       kpi('Umsatz', euro(k.umsatz), Math.round(100 * k.umsatz / q.soll) + ' % vom Quartal', 'zahl') +
-      kpi('Kurszeitraum', z ? z.von + ' – ' + z.bis : 'fehlt im Reiter Leistung', z ? z.termine + ' Termine' : '') +
+      kpi('Kurszeitraum', z ? z.von + ' – ' + z.bis : 'fehlt im Reiter Leistung', z ? z.termine + ' Termine geplant' : '') +
       kpi('Beitrag je Schüler', euroCent(k.monat) + ' im Monat', z && z.termine ? euroCent(k.umsatz / k.tn / z.termine) + ' je Termin' : '') + '</div>';
   }).join('');
   return h + '<p class="zahl-hinweis">' + (q.laufend ? 'Das Quartal läuft noch, Nachzügler kommen dazu. ' : '') +
@@ -690,6 +690,9 @@ function rechenZeile(titel, rechnung, ergebnis) {
 function gemaHtml() {
   var w = quartalsWahl(D.zahlen.gemaQuartal), q = w.q, h = w.h, zeile = rechenZeile;
   if (!w.kurse.length) return h;
+  kalenderHolen();
+  // Kursstunden = Sonntage mit Kurs im Kalender (wie unter „Miete“); steht das Quartal nicht im Kalender, der Plan aus dem Reiter Leistung
+  var laedt = MIETDATEN.laedt, kal = !laedt && MIETDATEN.ok ? (MIETDATEN.quartale.filter(function (x) { return x.q === q.q; })[0] || {}).sonntage || 0 : 0;
   var zahl = function (n) { return (Math.round(n * 10) / 10).toLocaleString('de-DE'); };
   var frist = w.kurse.filter(function (k) { return k.zeitraum; })[0], summe = w.kurse.reduce(function (s, k) { return s + k.gema.gesamt; }, 0);
   h += '<div class="kpis">' + kpi('Melden bis', frist ? frist.zeitraum.frist : '—', '14 Tage nach Kursende') + kpi('GEMA-Rechnung', '≈ ' + euroCent(summe), w.kurse.length > 1 ? 'alle Kurse zusammen' : '') + '</div>';
@@ -701,28 +704,33 @@ function gemaHtml() {
     ab('Kunden ohne Vertrag', 'bitte prüfen: ' + g.namen.join(' · '), g.ohneVertrag) + ab('Ohne Kurs im Vertrag', 'bitte im Reiter Vertrag nachtragen', rest) +
     zeile('= Umsatz der Kurse', w.kurse.map(function (k) { return k.kurs + ' ' + euroCent(k.umsatz); }).join(' + '), euroCent(q.soll - rest));
   h += w.kurse.map(function (k) {
-    var z = k.zeitraum, t = z && z.termine, a = k.schnittAus, u = euroCent(k.umsatz);
-    var ein = [['Kurs', k.kurs], ['Beginn', z ? z.von : 'fehlt im Reiter Leistung'], ['Ende', z ? z.bis : '—'], ['Kursstunden', t || '—'],
-               ['Beitrag je Stunde', t ? euroCent(k.umsatz / k.tn / t) : '—'], ['Monatsbeitrag', euroCent(k.monat)], ['Teilnehmer', k.tn]];
+    var z = k.zeitraum, plan = z ? z.termine : 0, t = laedt ? 0 : kal || plan, a = k.schnittAus, u = euroCent(k.umsatz);
+    var ein = [['Kurs', k.kurs], ['Beginn', z ? z.von : 'fehlt im Reiter Leistung'], ['Ende', z ? z.bis : '—'], ['Kursstunden', laedt ? 'Kalender wird gelesen …' : t || '—'],
+               ['Beitrag je Stunde', t ? euroCent(k.umsatz / k.tn / t) : laedt ? '…' : '—'], ['Monatsbeitrag', euroCent(k.monat)], ['Teilnehmer', k.tn]];
     return '<div class="abschnitt-titel">' + esc(k.kurs) + ' · eintragen</div><dl class="kv">' + ein.map(function (e) { return '<dt>' + esc(e[0]) + '</dt><dd>' + esc(e[1]) + '</dd>'; }).join('') + '</dl>' +
       '<div class="abschnitt-titel">' + esc(k.kurs) + ' · Rechenweg</div>' +
       zeile('1. Umsatz', 'Soll der Forderung ' + q.q + ' (siehe Abgleich)', u) +
       zeile('2. Ø-Beitrag je Schüler', euroCent(a.soll) + ' ÷ ' + a.personen + ' Schüler-Quartale (' + D.zahlen.referenz + (a.alle ? ', alle Kurse' : '') + ')', euroCent(k.schnitt)) +
       zeile('3. Teilnehmer', u + ' ÷ ' + euroCent(k.schnitt) + ' = ' + zahl(k.umsatz / k.schnitt) + ', gerundet', k.tn) +
       zeile('4. Monatsbeitrag', u + ' ÷ ' + k.tn + ' Teilnehmer ÷ 3 Monate', euroCent(k.monat)) +
-      (z ? zeile('5. Kursstunden', z.sonntage + ' Sonntage' + (z.kursfrei ? ' − ' + z.kursfrei + ' kursfrei' : '') + ', Reiter Leistung', t) : '') +
+      zeile('5. Kursstunden', laedt ? 'Kalender wird gelesen …' : kal ? 'Sonntage mit Kurs im Kalender' + (plan && plan !== kal ? ', geplant waren ' + plan : '')
+        : plan ? 'Plan aus dem Reiter Leistung, ' + (MIETDATEN.ok ? 'im Kalender nichts gefunden' : 'Kalender gerade nicht lesbar') : 'weder im Kalender noch im Reiter Leistung', t || (laedt ? '…' : '—')) +
       (t ? zeile('6. Beitrag je Stunde', u + ' ÷ ' + k.tn + ' Teilnehmer ÷ ' + t + ' Stunden', euroCent(k.umsatz / k.tn / t)) : '') +
-      zeile((t ? '7' : z ? '6' : '5') + '. GEMA-Rechnung', '4,46 % = ' + euroCent(k.gema.gema) + ' + 20 % GVL ' + euroCent(k.gema.gvl) + ' + 7 % USt ' + euroCent(k.gema.ust), '≈ ' + euroCent(k.gema.gesamt));
+      zeile((t ? '7' : '6') + '. GEMA-Rechnung', '4,46 % = ' + euroCent(k.gema.gema) + ' + 20 % GVL ' + euroCent(k.gema.gvl) + ' + 7 % USt ' + euroCent(k.gema.ust), '≈ ' + euroCent(k.gema.gesamt));
   }).join('');
   return h + '<p class="zahl-hinweis">Ø-Beitrag = was Schüler zahlen, die ein ganzes Quartal im selben Kurs waren; Tarifmix, Paare und Rabatte sind drin. ' +
-    'Ausgefallene Stunden sind bei den Kursstunden nicht abgezogen; wie viele Sonntage es wirklich waren, steht unter „Miete“. Tarif der GEMA: Fassung vom 01.01.2023.</p>';
+    'Kursstunden = Sonntage mit Kurs im Kalender, die Liste steht unter „Miete“. Tarif der GEMA: Fassung vom 01.01.2023.</p>';
 }
 // ---------- Zahlen: Miete (Kalender, wird erst beim Öffnen geholt) ----------
+/** Kalenderdaten für Miete und GEMA: beim ersten Öffnen holen, danach neu zeichnen. „Stand“ antippen holt sie neu. */
+function kalenderHolen() {
+  if (MIETDATEN) return;
+  MIETDATEN = { laedt: true };
+  var da = function (m) { MIETDATEN = m; if (Z.ansicht === 'zahlen' && (Z.zahlenTeil === 'miete' || Z.zahlenTeil === 'gema')) rendere(); };
+  rufe('ladeMiete', [], da, function (e) { console.warn('ladeMiete: ' + (e && e.message || e)); da({ ok: false, text: 'Kalender gerade nicht lesbar. Oben auf „Stand“ tippen, um es noch einmal zu versuchen.' }); });
+}
 function mieteHtml() {
-  if (!MIETDATEN) {
-    MIETDATEN = { laedt: true };
-    rufe('ladeMiete', [], function (m) { MIETDATEN = m; if (Z.ansicht === 'zahlen' && Z.zahlenTeil === 'miete') rendere(); });
-  }
+  kalenderHolen();
   if (MIETDATEN.laedt) return '<p class="gruss">Kalender wird gelesen …</p>';
   if (!MIETDATEN.ok) return '<p class="gruss">' + esc(MIETDATEN.text) + '</p>';
   var m = MIETDATEN, s = m.satz, qs = m.quartale.slice().reverse(), std = function (n) { return n.toLocaleString('de-DE') + ' Std.'; };
