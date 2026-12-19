@@ -327,7 +327,7 @@ window.COCKPIT_KONFIG = {"api":"https://script.google.com/macros/s/AKfycbzGYwx23
 // zeigt an, was ladeStart/ladeKunde/ladeLead liefern, und schickt Befehle (AKTION + Schlüssel) an befehl().
 // Welche Knöpfe ein Vorgang hat, steht im Vorgang (befehle: [...]); Beschriftung/Stil aus der Befehlstabelle.
 // ============================================================
-var D = null, BEF = {}, AKTEN = { kunde: null, lead: null }, MAILS = {}, ERLEDIGT = {};   // je Ansicht eine eigene Akte
+var D = null, BEF = {}, AKTEN = { kunde: null, lead: null }, MAILS = {}, ERLEDIGT = {}, MIETDATEN = null;   // je Ansicht eine eigene Akte
 var GEMERKT = {}, GELADEN = 0;   // geladene Akten bis zum nächsten Neuladen; Zeitpunkt des letzten ladeStart
 var START = window.COCKPIT_START || '';   // Direktlink ?v=… (gesetzt von werkzeuge/web.js bzw. Vorschau)
 var Z = { ansicht: 'heute', filter: 'ALLE', zahlenTeil: 'ueberblick', quartal: '', menschen: 'aktuell', kunde: '', lead: '', detail: null, von: null, frage: null, warnungen: null, pdf: false };
@@ -377,6 +377,7 @@ function aktenVorladen() {
 }
 // frisch = an den Sheets vorbei (sonst antwortet der Server aus seinem Cache, den der Vorwärmer aktuell hält)
 function neuLaden(danach, frisch) {
+  if (frisch) MIETDATEN = null;   // „Stand“ angetippt → auch die Kalender neu lesen
   var t0 = Date.now();
   $('#stand').classList.add('laedt');
   rufe('ladeStart', [!!frisch], function (d, messung) {
@@ -615,12 +616,12 @@ function balken(l, wert, max, text, sub, laufend, titel, breit) {
   return '<div class="balken' + (laufend ? ' laufend' : '') + (breit ? ' breit' : '') + '" title="' + esc(titel || '') + '"><span class="l">' + esc(l) + '</span><span class="spur"><i style="width:' +
     (max > 0 ? Math.max(0, Math.round(100 * wert / max)) : 0) + '%"></i></span><span class="v">' + esc(text) + '</span>' + (sub ? '<span class="s">' + esc(sub) + '</span>' : '') + '</div>';
 }
-var ZAHLEN_TEILE = { ueberblick: 'Überblick', kurse: 'Kurse', gema: 'GEMA', menschen: 'Menschen', geld: 'Geld', kanaele: 'Kanäle' };
+var ZAHLEN_TEILE = { ueberblick: 'Überblick', kurse: 'Kurse', gema: 'GEMA', miete: 'Miete', menschen: 'Menschen', geld: 'Geld', kanaele: 'Kanäle' };
 function zahlenHtml() {
   var h = '<div class="filter" role="group" aria-label="Bereich">' + Object.keys(ZAHLEN_TEILE).map(function (t) {
     return '<button type="button" class="chip" data-zahlen="' + t + '" aria-pressed="' + (Z.zahlenTeil === t) + '">' + ZAHLEN_TEILE[t] + '</button>';
   }).join('') + '</div>';
-  return h + (Z.zahlenTeil === 'geld' ? geldHtml() : Z.zahlenTeil === 'kanaele' ? kanaeleHtml() : Z.zahlenTeil === 'menschen' ? menschenHtml() : Z.zahlenTeil === 'kurse' ? kurseHtml() : Z.zahlenTeil === 'gema' ? gemaHtml() : ueberblickHtml());
+  return h + (Z.zahlenTeil === 'geld' ? geldHtml() : Z.zahlenTeil === 'kanaele' ? kanaeleHtml() : Z.zahlenTeil === 'menschen' ? menschenHtml() : Z.zahlenTeil === 'kurse' ? kurseHtml() : Z.zahlenTeil === 'gema' ? gemaHtml() : Z.zahlenTeil === 'miete' ? mieteHtml() : ueberblickHtml());
 }
 function ueberblickHtml() {
   var z = D.zahlen, j = z.jetzt, qs = z.quartale;
@@ -683,12 +684,12 @@ function kurseHtml() {
   return h + '<p class="zahl-hinweis">' + (q.laufend ? 'Das Quartal läuft noch, Nachzügler kommen dazu. ' : '') +
     'Teilnehmer = Soll der Forderung ÷ Ø-Beitrag je Schüler und Quartal. Rechenweg unter „GEMA“.</p>';
 }
+function rechenZeile(titel, rechnung, ergebnis) {
+  return '<div class="reihe"><span>' + esc(titel) + '<div class="r-sub">' + esc(rechnung) + '</div></span><span class="r-rechts">' + esc(ergebnis) + '</span></div>';
+}
 function gemaHtml() {
-  var w = quartalsWahl(D.zahlen.gemaQuartal), q = w.q, h = w.h;
+  var w = quartalsWahl(D.zahlen.gemaQuartal), q = w.q, h = w.h, zeile = rechenZeile;
   if (!w.kurse.length) return h;
-  var zeile = function (titel, rechnung, ergebnis) {
-    return '<div class="reihe"><span>' + esc(titel) + '<div class="r-sub">' + esc(rechnung) + '</div></span><span class="r-rechts">' + esc(ergebnis) + '</span></div>';
-  };
   var zahl = function (n) { return (Math.round(n * 10) / 10).toLocaleString('de-DE'); };
   var frist = w.kurse.filter(function (k) { return k.zeitraum; })[0], summe = w.kurse.reduce(function (s, k) { return s + k.gema.gesamt; }, 0);
   h += '<div class="kpis">' + kpi('Melden bis', frist ? frist.zeitraum.frist : '—', '14 Tage nach Kursende') + kpi('GEMA-Rechnung', '≈ ' + euroCent(summe), w.kurse.length > 1 ? 'alle Kurse zusammen' : '') + '</div>';
@@ -714,7 +715,38 @@ function gemaHtml() {
       zeile((t ? '7' : z ? '6' : '5') + '. GEMA-Rechnung', '4,46 % = ' + euroCent(k.gema.gema) + ' + 20 % GVL ' + euroCent(k.gema.gvl) + ' + 7 % USt ' + euroCent(k.gema.ust), '≈ ' + euroCent(k.gema.gesamt));
   }).join('');
   return h + '<p class="zahl-hinweis">Ø-Beitrag = was Schüler zahlen, die ein ganzes Quartal im selben Kurs waren; Tarifmix, Paare und Rabatte sind drin. ' +
-    'Ausgefallene Stunden kennt das Cockpit nicht, bitte bei den Kursstunden abziehen. Tarif der GEMA: Fassung vom 01.01.2023.</p>';
+    'Ausgefallene Stunden sind bei den Kursstunden nicht abgezogen; wie viele Sonntage es wirklich waren, steht unter „Miete“. Tarif der GEMA: Fassung vom 01.01.2023.</p>';
+}
+// ---------- Zahlen: Miete (Kalender, wird erst beim Öffnen geholt) ----------
+function mieteHtml() {
+  if (!MIETDATEN) {
+    MIETDATEN = { laedt: true };
+    rufe('ladeMiete', [], function (m) { MIETDATEN = m; if (Z.ansicht === 'zahlen' && Z.zahlenTeil === 'miete') rendere(); });
+  }
+  if (MIETDATEN.laedt) return '<p class="gruss">Kalender wird gelesen …</p>';
+  if (!MIETDATEN.ok) return '<p class="gruss">' + esc(MIETDATEN.text) + '</p>';
+  var m = MIETDATEN, s = m.satz, qs = m.quartale.slice().reverse(), std = function (n) { return n.toLocaleString('de-DE') + ' Std.'; };
+  var q = qs.filter(function (x) { return x.q === (Z.quartal || m.vorwahl); })[0] || qs.filter(function (x) { return x.q === m.vorwahl; })[0];
+  if (!q) return '<p class="gruss">Keine Termine in den Kalendern gefunden.</p>';
+  var h = '<div class="filter" role="group" aria-label="Quartal">' + qs.map(function (x) {
+    return '<button type="button" class="chip" data-quartal="' + esc(x.q) + '" aria-pressed="' + (x === q) + '">' + esc(x.q) + '</button>';
+  }).join('') + '</div>';
+  var satz = ' × ' + euro(s.proStunde), offen = q.termine.filter(function (t) { return t.kuenftig && t.stunden; }).length;
+  h += '<div class="kpis">' + kpi('Miete ' + q.q, euroCent(q.betrag), std(q.stunden) + satz, 'zahl') +
+    (offen ? kpi('Bis heute', euroCent(q.bisher.betrag), 'noch ' + offen + ' Termin' + (offen === 1 ? '' : 'e') + ' geplant', 'zahl') : kpi('Termine', q.sonntage + q.uebungen, 'alle gewesen', 'zahl')) + '</div>';
+  h += '<div class="abschnitt-titel">Rechenweg</div>' +
+    rechenZeile('Kurssonntage', q.sonntage + ' × ' + std(s.sonntag) + satz, euroCent(q.sonntage * s.sonntag * s.proStunde)) +
+    rechenZeile('Übungsstunden', q.uebungen + ' × ' + std(s.uebung) + satz, euroCent(q.uebungen * s.uebung * s.proStunde)) +
+    rechenZeile('= Miete ' + q.q, std(q.stunden) + satz, euroCent(q.betrag));
+  var liste = function (l) {
+    return l.map(function (t) {
+      return rechenZeile(t.datum + (t.art === 'uebung' ? ' · Übungsstunde' : '') + (t.kuenftig && t.stunden ? ' · geplant' : ''), t.text, t.stunden ? std(t.stunden) : '—');
+    }).join('');
+  };
+  h += '<div class="abschnitt-titel">Termine</div>' + liste(q.termine);
+  if (q.andere.length) h += '<div class="abschnitt-titel">Nicht gerechnet</div>' + liste(q.andere);
+  return h + '<p class="zahl-hinweis">Aus den Kalendern „' + esc(m.kalender.join('“ und „')) + '“. Fällt etwas aus, den Termin dort löschen und oben auf „Stand“ tippen. ' +
+    'Gerechnet wird mit festen Stunden, nicht mit der Dauer im Kalender.</p>';
 }
 // ---------- Zahlen: Menschen (Verteilungen, kommen mit ladeStart als D.menschen) ----------
 function menschenHtml() {
