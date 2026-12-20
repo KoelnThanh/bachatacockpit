@@ -267,6 +267,25 @@ details.tauchen > summary .zahl { font-weight: 400; font-size: .8rem; color: var
 .befehl-zeile { padding: 12px 0; border-bottom: 1px solid var(--line); display: grid; gap: 3px; font-size: .9rem; }
 .befehl-zeile b { font-family: var(--f-mono); font-size: .8rem; }
 .pdf-rahmen { width: 100%; height: 420px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); }
+
+/* Druckblatt (Zahlen → Miete): am Bildschirm unsichtbar, beim Drucken das Einzige auf der Seite */
+.druckblatt { display: none; }
+@media print {
+  @page { size: A4; margin: 25mm 22mm; }
+  body:has(.druckblatt) { background: #fff; }
+  body:has(.druckblatt) :is(.kopf, .dock, #toast-ort, .ansicht > :not(.druckblatt)) { display: none; }
+  .app:has(.druckblatt) { max-width: none; min-height: 0; padding: 0; }
+  .app:has(.druckblatt) .wrap { padding: 0; }
+  .druckblatt { display: block; color: #000; font: 12pt/1.5 Calibri, "Segoe UI", Arial, sans-serif; }
+  .druckblatt h1 { font-size: 15pt; margin: 0 0 8pt; }
+  .druckblatt p { margin: 0 0 8pt; }
+  .druckblatt .zeitraum { margin-top: 30pt; }
+  .druckblatt ul { margin: 0 0 8pt 30pt; padding-left: 18pt; }
+  .druckblatt .summe { width: 62%; margin-left: 30pt; border-top: 1px dashed #000; padding-top: 12pt; text-align: right; margin-bottom: 20pt; }
+  .druckblatt .gesamt { font-weight: 700; margin-top: 12pt; }
+  .druckblatt .bezahlt { margin-top: 42pt; }
+  .druckblatt .bezahlt span { display: inline-block; width: 190pt; border-bottom: 1px solid #000; }
+}
 </style>
 
 <style>
@@ -740,12 +759,16 @@ function mieteHtml() {
     return '<button type="button" class="chip" data-quartal="' + esc(x.q) + '" aria-pressed="' + (x === q) + '">' + esc(x.q) + '</button>';
   }).join('') + '</div>';
   var satz = ' × ' + euro(s.proStunde), offen = q.termine.filter(function (t) { return t.kuenftig && t.stunden; }).length;
-  h += '<div class="kpis">' + kpi('Miete ' + q.q, euroCent(q.betrag), std(q.stunden) + satz, 'zahl') +
+  h += '<div class="kpis">' + kpi('Miete ' + q.q, euroCent(q.betrag), 'inkl. ' + s.mwst + ' % MwSt.', 'zahl') +
     (offen ? kpi('Bis heute', euroCent(q.bisher.betrag), 'noch ' + offen + ' Termin' + (offen === 1 ? '' : 'e') + ' geplant', 'zahl') : kpi('Termine', q.sonntage + q.uebungen, 'alle gewesen', 'zahl')) + '</div>';
   h += '<div class="abschnitt-titel">Rechenweg</div>' +
     rechenZeile('Kurssonntage', q.sonntage + ' × ' + std(s.sonntag) + satz, euroCent(q.sonntage * s.sonntag * s.proStunde)) +
     rechenZeile('Übungsstunden', q.uebungen + ' × ' + std(s.uebung) + satz, euroCent(q.uebungen * s.uebung * s.proStunde)) +
-    rechenZeile('= Miete ' + q.q, std(q.stunden) + satz, euroCent(q.betrag));
+    rechenZeile('Netto', std(q.stunden) + satz, euroCent(q.netto)) +
+    rechenZeile('+ MwSt.', s.mwst + ' % auf ' + euroCent(q.netto), euroCent(q.mwst)) +
+    rechenZeile('= Miete ' + q.q, 'zu zahlen, ' + std(q.stunden) + ' × ' + euroCent(mietSatz(s)), euroCent(q.betrag));
+  h += '<p><button type="button" class="btn klein" data-drucken="Raummiete 20' + esc(q.q) + '">Blatt drucken</button></p>' +
+    (offen ? '<p class="zahl-hinweis">Das Quartal läuft noch. Das Blatt rechnet geplante Termine schon mit.</p>' : '');
   var liste = function (l) {
     return l.map(function (t) {
       return rechenZeile(t.datum + (t.art === 'uebung' ? ' · Übungsstunde' : '') + (t.kuenftig && t.stunden ? ' · geplant' : ''), t.text, t.stunden ? std(t.stunden) : '—');
@@ -754,7 +777,22 @@ function mieteHtml() {
   h += '<div class="abschnitt-titel">Termine</div>' + liste(q.termine);
   if (q.andere.length) h += '<div class="abschnitt-titel">Nicht gerechnet</div>' + liste(q.andere);
   return h + '<p class="zahl-hinweis">Aus den Kalendern „' + esc(m.kalender.join('“ und „')) + '“. Fällt etwas aus, den Termin dort löschen und oben auf „Stand“ tippen. ' +
-    'Gerechnet wird mit festen Stunden, nicht mit der Dauer im Kalender.</p>';
+    'Gerechnet wird mit festen Stunden, nicht mit der Dauer im Kalender.</p>' + mietBlatt(q, s);
+}
+/** Stundensatz inkl. MwSt. (25 € + 19 % = 29,75 €) */
+function mietSatz(s) { return s.proStunde * (100 + s.mwst) / 100; }
+/** Blatt zum Ausdrucken (A4, Aufbau wie das bisherige Word-Blatt). Steht unsichtbar in der Ansicht, erst @media print zeigt es. */
+function mietBlatt(q, s) {
+  var satz = mietSatz(s), zahl = function (n) { return n.toLocaleString('de-DE'); }, art = function (a) { return q.termine.filter(function (t) { return t.art === a; }); };
+  var tag = function (t) { return esc(t.datum.slice(3)); }, so = art('kurs'), frei = art('ausfall'), ueb = art('uebung');
+  var stdSo = so.length * s.sonntag, stdUeb = ueb.length * s.uebung, summe = function (std) { return '<p class="summe">' + zahl(std) + ' Std. × ' + euroCent(satz) + ' = ' + euroCent(std * satz) + '</p>'; };
+  var h = '<section class="druckblatt"><h1>Raummiete 20' + esc(q.q) + '</h1><p>' + euroCent(satz) + ' / Stunde inkl. ' + s.mwst + ' % MwSt. (siehe Untermietvertrag)</p>';
+  if (so.length) h += '<p class="zeitraum">' + esc(q.q) + ' = ' + tag(so[0]) + ' bis ' + tag(so[so.length - 1]) + ' (' + so.length + (so.length === 1 ? ' Sonntag' : ' Sonntage') +
+    (frei.length ? ', KEIN Unterricht am ' + frei.map(tag).join(', ') : '') + ')</p><ul><li>Grundkurs: ' + zahl(stdSo / 2) + ' Std.</li><li>Aufbaukurs: ' + zahl(stdSo / 2) + ' Std.</li></ul>' + summe(stdSo);
+  if (so.length && ueb.length) h += '<p>sowie</p>';
+  if (ueb.length) h += '<ul><li>' + ueb.length + ' × ' + (ueb.every(function (t) { return t.datum.slice(0, 2) === 'Do'; }) ? 'donnerstags ' : '') + 'Übungsstunde (je ' + zahl(s.uebung) + ' Std.): ' +
+    ueb.map(tag).join(', ') + '</li></ul>' + summe(stdUeb);
+  return h + '<p class="gesamt">Gesamt: ' + euroCent(q.betrag) + '</p><p class="bezahlt">' + euroCent(q.betrag) + ' Raummiete bezahlt am: <span></span></p></section>';
 }
 // ---------- Zahlen: Menschen (Verteilungen, kommen mit ladeStart als D.menschen) ----------
 function menschenHtml() {
@@ -897,6 +935,7 @@ document.addEventListener('click', function (e) {
   if (t.dataset.lead) { Z.von = Z.detail === 'BRIEFING' ? 'briefing' : 'heute'; Z.detail = null; Z.ansicht = 'leads'; Z.lead = t.dataset.lead; window.scrollTo(0, 0); return ladeAkte('lead', t.dataset.lead); }
   if (t.hasAttribute('data-zurueck')) { var zurBriefing = Z.von === 'briefing'; Z.ansicht = 'heute'; Z.detail = zurBriefing ? 'BRIEFING' : null; Z.von = null; Z.frage = null; window.scrollTo(0, 0); return rendere(); }
   if (t.hasAttribute('data-abbruch')) { Z.frage = null; Z.warnungen = null; return rendere(); }
+  if (t.dataset.drucken) { var titel = document.title; document.title = t.dataset.drucken; window.print(); document.title = titel; return; }   // Titel = Dateiname beim Speichern als PDF
   if (t.hasAttribute('data-pdf')) { Z.pdf = !Z.pdf; return rendere(); }
   if (t.dataset.befehl) return ausfuehren(t);
 });
